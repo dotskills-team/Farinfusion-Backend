@@ -17,7 +17,7 @@ import { courierSettingsRoutes } from "../modules/courierSettings/courierSetting
 import { reviewRoutes } from "../modules/review/review.route";
 import { ProductVerificationRoutes } from "../modules/productVerification/productVerification.route";
 import { ProductBlogRoutes } from "../modules/productBlog/productBlog.route";
-import { aiRoutes } from "../modules/ai/ai.route";
+import { shopAssistantRoutes } from "../modules/shopAssistant/shopAssistant.route";
 import { scheduleRoutes } from "../modules/schedule/schedule.route";
 import { facebookRoutes } from "../modules/facebook/facebook.route";
 import { WrongAssignedProductRoutes } from "../modules/wrongassignedproduct/wrongassignedproduct.route";
@@ -102,8 +102,8 @@ const moduleRoutes = [
     route: ProductPurchaseRoutes,
   },
   {
-    path: "/ai",
-    route: aiRoutes,
+    path: "/shop-assistant",
+    route: shopAssistantRoutes,
   },
   {
     path: "/schedules",
