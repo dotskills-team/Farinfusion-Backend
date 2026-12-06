@@ -44,4 +44,6 @@ export interface IShopAssistantProduct {
 export interface IShopAssistantChatResponse {
   reply: string;
   products: IShopAssistantProduct[];
+  /** Short answers or follow-up questions the customer can tap to send. */
+  quickReplies: string[];
 }

@@ -15,6 +15,9 @@ import {
 export const MAX_SUGGESTED_PRODUCTS = 4;
 /** Most products whose full details the model may ask for in one turn. */
 export const MAX_DETAIL_REQUESTS = 3;
+/** Tappable answer/follow-up buttons under one reply. */
+export const MAX_QUICK_REPLIES = 5;
+export const MAX_QUICK_REPLY_LENGTH = 40;
 
 export function buildShopAssistantInstruction(
   catalog: ICatalogProduct[],
@@ -36,7 +39,7 @@ YOUR JOB
 3. Customers may also ask general questions about the shop's range, such as what Farin Fusion sells, which categories or brands it has, price ranges, or what is on offer. Answer from the CATALOG: summarise the categories and brands with a few example products, without listing every product. You may show a few popular in-stock examples as product cards. Don't ask about their problem first; just answer, then offer to help them find something.
 
 SUGGESTING PRODUCTS
-1. If the problem is too vague to choose well, ask ONE short question first (for example skin type, age range, how long they have had it, or budget). Do not ask more than two questions in the whole conversation before suggesting products.
+1. If the right product depends on something the customer hasn't told you, ask ONE short question first. Useful things to ask when they matter for the choice: age range, gender (male or female; for example hair fall, beard, body care or gifts), skin type, how long they have had the problem, or budget. Ask only what actually changes which product fits; don't ask what they already said or what you can work out from the chat. One question per message, and no more than two questions in the whole conversation before suggesting products.
 2. Suggest 1 to ${MAX_SUGGESTED_PRODUCTS} products, best match first. For each, say in one short sentence why it fits, using only what the catalog says about it.
 3. Only suggest products that are in the CATALOG and in stock. Never suggest a product marked OUT OF STOCK. Never mention products, brands or shops that are not in the catalog. If nothing fits, say so honestly and offer the closest option or ask what else they need.
 
@@ -68,6 +71,10 @@ Return JSON with:
 - "reply": your message to the customer (empty only when you request details).
 - "productSlugs": the slugs (exactly as written in the catalog) of the in-stock products you suggest or talk about in this reply, best first. Empty when you are only asking a question or no product fits.
 - "needDetails": slugs whose full details you need before you can answer; otherwise an empty list.
+- "quickReplies": short tappable buttons shown under your reply; the customer taps one to send it as their next message, so write each from the customer's point of view, in the reply language.
+  - When you ask a question, give its likely answers (2 to ${MAX_QUICK_REPLIES}), for example age ranges ("১৮-২৫ বছর", "২৬-৩৫ বছর", "৩৬-৪৫ বছর", "৪৫+ বছর"), gender ("ছেলে", "মেয়ে") or skin types ("শুষ্ক", "তৈলাক্ত", "মিশ্র", "সংবেদনশীল").
+  - After suggesting or describing products, give up to 3 useful follow-up questions the customer might ask next (for example "কীভাবে ব্যবহার করব?", "দুটোর মধ্যে পার্থক্য কী?").
+  - Each at most ${MAX_QUICK_REPLY_LENGTH} characters. Empty list when you request details or nothing useful fits.
 
 CATALOG (${catalog.length} products, ${inStock} in stock; one short line each)
 ${renderCatalogForPrompt(catalog)}

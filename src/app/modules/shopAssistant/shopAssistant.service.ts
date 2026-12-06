@@ -5,7 +5,7 @@
  * the model asked for (needDetails).
  *
  * The model sees the whole in-stock catalog and answers with JSON
- * ({ reply, productSlugs }). Slugs are checked against the catalog and the
+ * ({ reply, productSlugs, quickReplies }). Slugs are checked against the catalog and the
  * product cards are built from database data, so the model can never return
  * a product that does not exist or a price that is not real.
  *
@@ -33,6 +33,8 @@ import {
 import {
   buildShopAssistantInstruction,
   MAX_DETAIL_REQUESTS,
+  MAX_QUICK_REPLIES,
+  MAX_QUICK_REPLY_LENGTH,
   MAX_SUGGESTED_PRODUCTS,
 } from "./shopAssistant.prompt";
 
@@ -99,15 +101,20 @@ const responseSchema = {
       type: Type.ARRAY,
       items: { type: Type.STRING },
     },
+    quickReplies: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
   },
-  required: ["reply", "productSlugs", "needDetails"],
-  propertyOrdering: ["needDetails", "reply", "productSlugs"],
+  required: ["reply", "productSlugs", "needDetails", "quickReplies"],
+  propertyOrdering: ["needDetails", "reply", "productSlugs", "quickReplies"],
 };
 
 interface IModelOutput {
   reply: string;
   productSlugs: string[];
   needDetails: string[];
+  quickReplies: string[];
 }
 
 const toStringList = (value: unknown): string[] =>
@@ -138,12 +145,14 @@ function parseModelOutput(text: string | undefined): IModelOutput | null {
       reply?: unknown;
       productSlugs?: unknown;
       needDetails?: unknown;
+      quickReplies?: unknown;
     };
     const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
     const productSlugs = toStringList(parsed.productSlugs);
     const needDetails = toStringList(parsed.needDetails);
+    const quickReplies = toStringList(parsed.quickReplies);
     return reply || needDetails.length > 0
-      ? { reply, productSlugs, needDetails }
+      ? { reply, productSlugs, needDetails, quickReplies }
       : null;
   } catch {
     return null;
@@ -370,6 +379,21 @@ async function generateReply(
   throw new AppError(httpStatus.SERVICE_UNAVAILABLE, OVERLOADED_MESSAGE);
 }
 
+/** Short, distinct, plain-text buttons; anything too long is dropped, not cut. */
+const cleanQuickReplies = (replies: string[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of replies) {
+    const text = raw.replace(/\s+/g, " ").trim();
+    const key = text.toLowerCase();
+    if (!text || text.length > MAX_QUICK_REPLY_LENGTH || seen.has(key)) continue;
+    seen.add(key);
+    result.push(text);
+    if (result.length >= MAX_QUICK_REPLIES) break;
+  }
+  return result;
+};
+
 const toCard = (p: ICatalogProduct): IShopAssistantProduct => ({
   _id: p._id,
   slug: p.slug,
@@ -432,7 +456,7 @@ async function chat({
   }
 
   if (!output || !output.reply) {
-    return { reply: FALLBACK_REPLY, products: [] };
+    return { reply: FALLBACK_REPLY, products: [], quickReplies: [] };
   }
 
   const products = pick(output.productSlugs, MAX_SUGGESTED_PRODUCTS * 2)
@@ -440,7 +464,11 @@ async function chat({
     .slice(0, MAX_SUGGESTED_PRODUCTS)
     .map(toCard);
 
-  return { reply: output.reply, products };
+  return {
+    reply: output.reply,
+    products,
+    quickReplies: cleanQuickReplies(output.quickReplies),
+  };
 }
 
 export const ShopAssistantService = {
