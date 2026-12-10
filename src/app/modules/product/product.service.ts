@@ -196,63 +196,31 @@ const updateProduct = async (
 };
 
 const getSingleProduct = async (slug: string) => {
-  const product = await Product.findOne({ slug })
-    .populate("category", "title slug")
-    .populate("brand", "title slug")
-    .populate("createdBy", "name email phone role profileImage")
-    .populate("lastUpdatedBy", "name email phone role profileImage")
-    .populate(
-      "lastStockUpdatedBy",
-      "name fullName firstName lastName email phone role profileImage",
-    );
+  const product = await Product.findOne({ slug });
 
   if (!product) {
     throw new AppError(httpStatus.NOT_FOUND, "Product Not Found");
   }
 
-  const sales = await Order.aggregate([
-    {
-      $match: {
-        isDeleted: false,
-        isPublished: true,
-        orderStatus: {
-          $ne: "CANCELLED",
-        },
+  // Populate and count sales at the same time: one database round trip
+  // less than doing them one after the other.
+  const [, salesMap] = await Promise.all([
+    product.populate([
+      { path: "category", select: "title slug" },
+      { path: "brand", select: "title slug" },
+      { path: "createdBy", select: "name email phone role profileImage" },
+      { path: "lastUpdatedBy", select: "name email phone role profileImage" },
+      {
+        path: "lastStockUpdatedBy",
+        select: "name fullName firstName lastName email phone role profileImage",
       },
-    },
-    { $unwind: "$products" },
-    {
-      $match: {
-        "products.product": product._id,
-      },
-    },
-    {
-      $group: {
-        _id: "$products.product",
-        totalSold: { $sum: "$products.quantity" },
-        totalRevenue: {
-          $sum: {
-            $cond: [
-              {
-                $eq: ["$orderStatus", "COMPLETED"],
-              },
-              {
-                $multiply: ["$products.price", "$products.quantity"],
-              },
-              0,
-            ],
-          },
-        },
-      },
-    },
+    ]),
+    getSalesMap([product._id]),
   ]);
 
-  const totalSold = sales[0]?.totalSold || 0;
-  const totalRevenue = sales[0]?.totalRevenue || 0;
+  const totalRevenue = salesMap.get(product._id.toString())?.totalRevenue || 0;
 
   const plain = product.toObject();
-
-  const availableStock = Math.max((plain.totalAddedStock || 0) - totalSold, 0);
 
   return {
     data: {
@@ -264,22 +232,31 @@ const getSingleProduct = async (slug: string) => {
   };
 };
 
-const getAllProducts = async (query: Record<string, string>) => {
-  const orderMatch: any = {
-    isDeleted: false,
-    isPublished: true,
-  };
+/**
+ * Units sold and completed revenue per product, from published,
+ * non-cancelled orders. Only the given products are counted, so a list
+ * page does not aggregate every order in the database.
+ */
+const getSalesMap = async (productIds: mongoose.Types.ObjectId[]) => {
+  const salesMap = new Map<
+    string,
+    { totalSold: number; totalRevenue: number }
+  >();
+  if (productIds.length === 0) return salesMap;
 
   const sales = await Order.aggregate([
     {
       $match: {
-        ...orderMatch,
+        isDeleted: false,
+        isPublished: true,
         orderStatus: {
           $ne: "CANCELLED",
         },
+        "products.product": { $in: productIds },
       },
     },
     { $unwind: "$products" },
+    { $match: { "products.product": { $in: productIds } } },
     {
       $group: {
         _id: "$products.product",
@@ -301,11 +278,13 @@ const getAllProducts = async (query: Record<string, string>) => {
     },
   ]);
 
-  const salesMap = new Map();
   sales.forEach((item) => {
     salesMap.set(item._id.toString(), item);
   });
+  return salesMap;
+};
 
+const getAllProducts = async (query: Record<string, string>) => {
   // PRODUCT QUERY
   const productQuery: any = {
     isDeleted: false,
@@ -445,16 +424,25 @@ const getAllProducts = async (query: Record<string, string>) => {
     delete query.brand;
   }
 
+  const populatePaths = [
+    { path: "category" },
+    { path: "brand" },
+    { path: "createdBy", select: "name email phone role profileImage" },
+    { path: "lastUpdatedBy", select: "name email phone role profileImage" },
+    {
+      path: "lastStockUpdatedBy",
+      select: "name fullName firstName lastName email phone role profileImage",
+    },
+  ];
+
+  // With `fields`, populate must stay on the query: Mongoose then adds the
+  // populated paths to the projection, and the response depends on that.
+  const populateOnQuery = Boolean(query.fields);
+
   const queryBuilder = new QueryBuilder(
-    Product.find(productQuery)
-      .populate("category")
-      .populate("brand")
-      .populate("createdBy", "name email phone role profileImage")
-      .populate("lastUpdatedBy", "name email phone role profileImage")
-      .populate(
-        "lastStockUpdatedBy",
-        "name fullName firstName lastName email phone role profileImage",
-      ),
+    populateOnQuery
+      ? Product.find(productQuery).populate(populatePaths)
+      : Product.find(productQuery),
     query,
   );
 
@@ -468,6 +456,13 @@ const getAllProducts = async (query: Record<string, string>) => {
   const [data, meta] = await Promise.all([
     productsData.build(),
     queryBuilder.getMeta(),
+  ]);
+
+  // Populate and count sales at the same time: one database round trip
+  // less than doing them one after the other.
+  const [, salesMap] = await Promise.all([
+    populateOnQuery ? null : Product.populate(data, populatePaths),
+    getSalesMap(data.map((product: any) => product._id).filter(Boolean)),
   ]);
 
   let finalData = data.map((product: any) => {

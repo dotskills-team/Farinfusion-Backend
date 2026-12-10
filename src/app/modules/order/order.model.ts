@@ -227,4 +227,7 @@ const orderSchema = new Schema<IOrder>(
   },
 );
 
+// Product sales totals (product list and details) look orders up by product.
+orderSchema.index({ "products.product": 1 });
+
 export const Order = model<IOrder>("Order", orderSchema);
