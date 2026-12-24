@@ -364,13 +364,22 @@ export const partialUpdateOrder = async (req: Request, res: Response) => {
       product: product._id,
       title: product.title,
       price: product.price,
+      buyingPrice: product.buyingPrice || undefined,
       quantity: a.quantity,
     });
   }
 
-  order.total = order.products.reduce(
+  order.subtotal = order.products.reduce(
     (sum, i) => sum + i.price * i.quantity,
     0,
+  );
+
+  order.total = Math.max(
+    0,
+    order.subtotal +
+      (order.shippingCost || 0) -
+      (order.discount || 0) -
+      (order.advanceDetails?.amount || 0),
   );
 
   order.partialNotes = note || "";

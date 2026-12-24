@@ -4,14 +4,16 @@ import { sendResponse } from "../../utils/sendResponse";
 import httpStatus from "http-status-codes";
 import { Courier } from "./courier.model";
 import { getCourierProvider } from "./providers/courier.factory";
+import { bookCourier } from "./courier.booking";
 import { CourierDeliveryStatus, CourierName, CourierStatus } from "./courier.interface";
 
 const createCourier = catchAsync(async (req: Request, res: Response) => {
-  const { orderId, courierName } = req.body;
+  const { orderId, courierName, confirmReplace } = req.body;
 
-  const provider = getCourierProvider(courierName as CourierName);
-
-  const result = await provider.createCourier(orderId);
+  const result = await bookCourier(orderId, courierName as CourierName, {
+    confirmReplace,
+    role: req.user.role,
+  });
 
   sendResponse(res, {
     statusCode: httpStatus.OK,

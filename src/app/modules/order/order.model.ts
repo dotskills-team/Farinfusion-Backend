@@ -63,6 +63,11 @@ const orderSchema = new Schema<IOrder>(
       default: null,
     },
 
+    // Held only while a courier booking request is running.
+    courierBookingLockedAt: {
+      type: Date,
+    },
+
     pickedUpAt: {
       type: Date,
       default: null,
@@ -124,6 +129,10 @@ const orderSchema = new Schema<IOrder>(
         },
 
         price: Number,
+
+        // Cost when the item was ordered. Missing on orders placed before
+        // this field existed.
+        buyingPrice: Number,
       },
     ],
 

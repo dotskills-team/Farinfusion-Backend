@@ -5,6 +5,7 @@ import { getCourierProvider } from "./providers/courier.factory";
 const syncActiveCouriers = async () => {
   const activeCouriers = await Courier.find({
     trackingCode: { $exists: true, $ne: null },
+    replacedAt: null,
 
     deliveryStatus: {
       $nin: [

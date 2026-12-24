@@ -47,6 +47,9 @@ export interface ICourier {
 
   rawResponse?: Record<string, any>;
 
+  // Set when a newer parcel took this one's place on the order.
+  replacedAt?: Date;
+
   isDeleted?: boolean;
 
   createdAt?: Date;

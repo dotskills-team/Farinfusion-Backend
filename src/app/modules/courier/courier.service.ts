@@ -261,11 +261,51 @@ const createCourier = async (orderId: string) => {
   }
 };
 
+// An order can have several parcels when it was booked again. Only the parcel
+// that currently represents the order may change the order.
+const canParcelUpdateOrder = async (
+  courier: any,
+  orderTrackingNumber: string | undefined,
+  mappedStatus: CourierDeliveryStatus,
+) => {
+  const others = await Courier.find({
+    order: courier.order,
+    _id: { $ne: courier._id },
+    trackingCode: { $nin: [null, ""] },
+    status: { $ne: CourierStatus.FAILED },
+    deliveryStatus: { $ne: CourierDeliveryStatus.CANCELLED },
+    replacedAt: null,
+  })
+    .select("trackingCode")
+    .lean();
+
+  if (!others.length) return true;
+
+  // Another parcel is still going, so losing this one does not end the order.
+  if (mappedStatus === CourierDeliveryStatus.CANCELLED) return false;
+
+  return !others.some((other) => other.trackingCode === orderTrackingNumber);
+};
+
 export const syncCourierOrderStatus = async (
   courier: any,
   mappedStatus: CourierDeliveryStatus,
   collectedAmount?: number,
 ) => {
+  if (courier.replacedAt) return;
+
+  const order = await Order.findById(courier.order)
+    .select("orderStatus deliveryStatus trackingNumber confirmedAt")
+    .lean();
+
+  if (!order) return;
+
+  if (
+    !(await canParcelUpdateOrder(courier, order.trackingNumber, mappedStatus))
+  ) {
+    return;
+  }
+
   const orderUpdate: any = {
     deliveryStatus: mappedStatus,
   };
@@ -298,8 +338,18 @@ export const syncCourierOrderStatus = async (
 
     default:
       orderUpdate.orderStatus = OrderStatus.CONFIRMED;
-      orderUpdate.confirmedAt = new Date();
+      if (!order.confirmedAt) {
+        orderUpdate.confirmedAt = new Date();
+      }
   }
+
+  // Saving an unchanged order would still move its updatedAt, which the
+  // dashboard and order list filter by.
+  const hasChanged =
+    order.deliveryStatus !== orderUpdate.deliveryStatus ||
+    (orderUpdate.orderStatus && order.orderStatus !== orderUpdate.orderStatus);
+
+  if (!hasChanged) return;
 
   await Order.findByIdAndUpdate(courier.order, {
     ...orderUpdate,

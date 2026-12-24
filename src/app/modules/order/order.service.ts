@@ -1020,6 +1020,7 @@ const exchangeOrderItem = async ({
     // UPDATE ORDER ITEM
     item.product = newProduct._id;
     item.price = newProduct.price;
+    item.buyingPrice = newProduct.buyingPrice || undefined;
 
     // HISTORY (NO INTERFACE NEEDED)
     if (!order.exchangeHistory) order.exchangeHistory = [];
@@ -1158,6 +1159,32 @@ const updateOrder = async (orderId: string, payload: any) => {
         await product.save();
       }),
     );
+  }
+
+  // The edit form does not send buying prices: keep the saved cost of items
+  // already in the order and take the current cost for newly added ones.
+  if (hasNewProducts) {
+    const idOf = (product: any) => String(product?._id ?? product);
+    const existingById = new Map(
+      existingOrder.products.map((item) => [idOf(item.product), item]),
+    );
+    const addedIds = payload.products
+      .map((item: any) => idOf(item.product))
+      .filter((id: string) => !existingById.has(id));
+    const added = await Product.find({ _id: { $in: addedIds } }).select(
+      "buyingPrice",
+    );
+    const addedCost = new Map(added.map((p) => [String(p._id), p.buyingPrice]));
+
+    payload.products = payload.products.map((item: any) => {
+      const id = idOf(item.product);
+      const { buyingPrice: _ignored, ...rest } = item;
+      const buyingPrice = existingById.has(id)
+        ? existingById.get(id)?.buyingPrice
+        : addedCost.get(id);
+
+      return buyingPrice ? { ...rest, buyingPrice } : rest;
+    });
   }
 
   // Use new products if provided, otherwise fall back to existing products

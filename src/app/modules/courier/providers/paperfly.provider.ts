@@ -7,6 +7,7 @@ import {
   CourierDeliveryStatus,
   CourierName,
   CourierStatus,
+  ICourier,
 } from "../courier.interface";
 import { Order } from "../../order/order.model";
 import { DeliveryStatus } from "../../order/order.interface";
@@ -249,6 +250,21 @@ const createCourier = async (orderId: string) => {
   }
 };
 
+// Reads the parcel's status without saving anything. Null when unknown.
+const getLiveStatus = async (parcel: ICourier) => {
+  const config = await getPaperflyCredentials();
+
+  const res = await axios.post(
+    `${config.baseUrl}/API-Order-Tracking`,
+    { ReferenceNumber: parcel.merchantOrderReference || parcel.trackingCode },
+    { auth: config.auth, headers: config.headers, timeout: 15000 },
+  );
+
+  const tracking = res.data?.success?.trackingStatus?.[0];
+
+  return tracking ? mapPaperflyStatus(tracking) : null;
+};
+
 const trackCourier = async (trackingCode: string) => {
   const courier = await Courier.findOne({
     trackingCode,
@@ -316,4 +332,5 @@ const trackCourier = async (trackingCode: string) => {
 export const PaperflyProvider = {
   createCourier,
   trackCourier,
+  getLiveStatus,
 };

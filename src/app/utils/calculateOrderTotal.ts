@@ -74,6 +74,7 @@ export const calculateOrderPrice = async (
       product: productId,
       quantity: p.quantity,
       price: unitPrice,
+      buyingPrice: productDoc.buyingPrice || undefined,
       lineTotal,
     });
 

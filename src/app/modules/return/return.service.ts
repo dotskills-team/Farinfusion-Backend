@@ -153,8 +153,10 @@ const createReturn = async (
       }
 
       item.orderedQuantity = orderedProduct.quantity;
-      item.buyingPrice = product.buyingPrice || 0;
-      item.sellingPrice = product.price || 0;
+      // Prices from the order, not the product's price today.
+      item.buyingPrice =
+        orderedProduct.buyingPrice || product.buyingPrice || 0;
+      item.sellingPrice = orderedProduct.price ?? product.price ?? 0;
       item.restockCount = 1;
     }
 

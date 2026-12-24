@@ -53,6 +53,10 @@ const courierSchema = new Schema<ICourier>(
       type: Schema.Types.Mixed,
     },
 
+    replacedAt: {
+      type: Date,
+    },
+
     isDeleted: {
       type: Boolean,
       default: false,

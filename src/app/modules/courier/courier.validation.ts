@@ -14,6 +14,7 @@ export const createCourierZodSchema = z.object({
     CourierName.REDX,
     CourierName.PAPERFLY,
   ]),
+  confirmReplace: z.boolean().optional(),
 });
 
 export const trackCourierZodSchema = z.object({

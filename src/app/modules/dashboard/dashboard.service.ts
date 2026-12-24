@@ -7,6 +7,8 @@ import { Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
 import httpStatus from "http-status-codes";
 import { Role } from "../user/user.interface";
+import { Courier } from "../courier/courier.model";
+import { CourierStatus } from "../courier/courier.interface";
 
 const getDashboardOverview = async (
   userId: string,
@@ -71,7 +73,13 @@ const getDashboardOverview = async (
             $sum: {
               $multiply: [
                 "$products.quantity",
-                { $ifNull: ["$productData.buyingPrice", 0] },
+                {
+                  // Cost saved on the order; older orders have none.
+                  $ifNull: [
+                    "$products.buyingPrice",
+                    { $ifNull: ["$productData.buyingPrice", 0] },
+                  ],
+                },
               ],
             },
           },
@@ -98,6 +106,21 @@ const getDashboardOverview = async (
 
   if ([Role.MODERATOR].includes(role as Role)) {
     matchCondition.seller = new Types.ObjectId(userId);
+  }
+
+  // Courier cards count orders by the day a parcel was booked. updatedAt moves
+  // whenever the order changes, so it cannot tell when an order was sent.
+  const { updatedAt: bookedRange, ...sentToCourierMatch } = matchCondition;
+
+  if (bookedRange) {
+    const bookedOrderIds = await Courier.distinct("order", {
+      createdAt: bookedRange,
+      trackingCode: { $nin: [null, ""] },
+      status: { $ne: CourierStatus.FAILED },
+    });
+    sentToCourierMatch._id = { $in: bookedOrderIds };
+  } else {
+    sentToCourierMatch.courierName = { $nin: [null, ""] };
   }
 
   // ---- Date-range bookkeeping (pure computation, no I/O) ----
@@ -344,14 +367,14 @@ const getDashboardOverview = async (
       { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
     ]),
     Order.countDocuments({
-      ...matchCondition,
+      ...sentToCourierMatch,
       deliveryStatus: "COURIERASSIGNED",
     }),
+    Order.countDocuments(sentToCourierMatch),
     Order.countDocuments({
-      ...matchCondition,
-      deliveryStatus: { $exists: true, $nin: [null, ""] },
+      ...sentToCourierMatch,
+      deliveryStatus: "IN_TRANSIT",
     }),
-    Order.countDocuments({ ...matchCondition, deliveryStatus: "IN_TRANSIT" }),
     Order.countDocuments({ ...matchCondition, deliveryStatus: "NO_RESPONSE" }),
     Order.aggregate([
       {

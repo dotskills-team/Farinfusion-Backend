@@ -8,6 +8,7 @@ import {
   CourierDeliveryStatus,
   CourierName,
   CourierStatus,
+  ICourier,
 } from "../courier.interface";
 import { Order } from "../../order/order.model";
 import { DeliveryStatus, OrderStatus } from "../../order/order.interface";
@@ -335,21 +336,13 @@ const createCourier = async (orderId: any) => {
   }
 };
 
-const trackCourier = async (trackingCode: string) => {
-  const courier = await Courier.findOne({
-    $or: [{ trackingCode }, { consignmentId: trackingCode }],
-  });
-
-  if (!courier) {
-    throw new AppError(httpStatus.NOT_FOUND, "Courier not found");
-  }
-
+const fetchStatus = async (trackingCode: string) => {
   const config = await getPathaoCredentials();
   const headers = await getHeaders(config);
 
   const res = await axios.get(
     `${config.baseUrl}/aladdin/api/v1/orders/${trackingCode}/info`,
-    { headers },
+    { headers, timeout: 15000 },
   );
   // console.log("PATHAO TRACKING RESPONSE:", res.data);
 
@@ -397,9 +390,32 @@ const trackCourier = async (trackingCode: string) => {
       mappedStatus = CourierDeliveryStatus.IN_TRANSIT;
   }
 
+  return { mappedStatus, pathaoStatus, raw: res.data };
+};
+
+// Reads the parcel's status without saving anything. Null when unknown.
+const getLiveStatus = async (parcel: ICourier) => {
+  const { mappedStatus, pathaoStatus } = await fetchStatus(
+    String(parcel.trackingCode),
+  );
+
+  return pathaoStatus ? mappedStatus : null;
+};
+
+const trackCourier = async (trackingCode: string) => {
+  const courier = await Courier.findOne({
+    $or: [{ trackingCode }, { consignmentId: trackingCode }],
+  });
+
+  if (!courier) {
+    throw new AppError(httpStatus.NOT_FOUND, "Courier not found");
+  }
+
+  const { mappedStatus, raw } = await fetchStatus(trackingCode);
+
   if (courier.deliveryStatus !== mappedStatus) {
     courier.deliveryStatus = mappedStatus;
-    courier.rawResponse = res.data;
+    courier.rawResponse = raw;
 
     await courier.save();
   }
@@ -412,6 +428,7 @@ const trackCourier = async (trackingCode: string) => {
 export const PathaoProvider = {
   createCourier,
   trackCourier,
+  getLiveStatus,
   getCities,
 };
 

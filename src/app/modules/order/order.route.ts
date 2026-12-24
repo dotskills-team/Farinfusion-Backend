@@ -107,7 +107,11 @@ router.get(
   OrderControllers.getSingleOrder,
 );
 
-router.patch("/:id", OrderControllers.updateOrder);
+router.patch(
+  "/:id",
+  checkAuth(Role.ADMIN, Role.MANAGER, Role.MODERATOR, Role.TELESALES),
+  OrderControllers.updateOrder,
+);
 
 router.patch(
   "/:id/no-response",
@@ -156,10 +160,23 @@ router.patch(
   OrderControllers.cancelWaitingOrder,
 );
 
-router.post("/exchange", OrderControllers.exchangeOrderItem);
+router.post(
+  "/exchange",
+  checkAuth(Role.ADMIN, Role.MANAGER, Role.TELESALES),
+  OrderControllers.exchangeOrderItem,
+);
 
-router.post("/damage", OrderControllers.markOrderDamage);
-router.post("/partial-update", OrderControllers.partialUpdateOrder);
+router.post(
+  "/damage",
+  checkAuth(Role.ADMIN, Role.MANAGER, Role.TELESALES),
+  OrderControllers.markOrderDamage,
+);
+
+router.post(
+  "/partial-update",
+  checkAuth(Role.ADMIN, Role.MANAGER, Role.TELESALES),
+  OrderControllers.partialUpdateOrder,
+);
 
 router.delete("/:id", checkAuth(Role.ADMIN), OrderControllers.deleteOrder);
 

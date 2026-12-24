@@ -7,6 +7,7 @@ import {
   CourierDeliveryStatus,
   CourierName,
   CourierStatus,
+  ICourier,
 } from "../courier.interface";
 import { Order } from "../../order/order.model";
 import { DeliveryStatus } from "../../order/order.interface";
@@ -214,6 +215,21 @@ const trackCourier = async (trackingCode: string) => {
   }
 };
 
+// Reads the parcel's status without saving anything. Null when unknown.
+const getLiveStatus = async (parcel: ICourier) => {
+  const { baseUrl, headers } = await getSteadfastConfig();
+
+  const res = await axios.get(
+    `${baseUrl}/status_by_trackingcode/${parcel.trackingCode}`,
+    { headers, timeout: 15000 },
+  );
+
+  // `status` is the HTTP-like code when the parcel is not found.
+  const apiStatus = res.data?.delivery_status || res.data?.data?.status;
+
+  return typeof apiStatus === "string" ? mapSteadfastStatus(apiStatus) : null;
+};
+
 const createCourier = async (orderId: string) => {
   const { baseUrl, headers } = await getSteadfastConfig();
   const order = await Order.findById({ _id: orderId }).populate(
@@ -223,13 +239,6 @@ const createCourier = async (orderId: string) => {
   if (!order) {
     throw new AppError(httpStatus.NOT_FOUND, "Order not found");
   }
-  const existing = await Courier.findOne({ order: orderId });
-
-  // if (existing) {
-  //   existing.status = CourierStatus.CANCELLED; // mark old one
-  //   await existing.save();
-  // }
-
   const payload = mapOrderToSteadfast(order);
 
   try {
@@ -276,4 +285,5 @@ const createCourier = async (orderId: string) => {
 export const SteadfastProvider = {
   createCourier,
   trackCourier,
+  getLiveStatus,
 };

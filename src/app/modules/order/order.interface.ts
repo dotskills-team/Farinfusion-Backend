@@ -53,6 +53,7 @@ export interface IOrderProduct {
   isWaitingStock?: boolean;
   title?: string;
   price: number;
+  buyingPrice?: number;
   lineTotal?: number;
   fulfilledAt?: Date;
 }
@@ -74,6 +75,7 @@ export interface IOrder {
   totalReturnedQuantity?: number;
   confirmedAt?: Date;
   courierAssignedAt?: Date;
+  courierBookingLockedAt?: Date;
   pickedUpAt?: Date;
   holdAt?: Date;
   deliveredAt?: Date;
