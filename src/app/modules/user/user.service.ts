@@ -9,9 +9,16 @@ import { JwtPayload } from "jsonwebtoken";
 import { QueryBuilder } from "../../utils/QueryBuilder";
 import { userSearchableFields } from "./user.constants copy";
 import { Order } from "../order/order.model";
+import {
+  deliveredMatch,
+  getPartialDates,
+  sellerCommission,
+} from "../order/order.metrics";
 import { Types } from "mongoose";
 
 export const getStaffStats = async (queryObj: any) => {
+  const { createdAt: range } = queryObj;
+
   const totalStaffs = await User.countDocuments({
     role: { $ne: "CUSTOMER" },
     isDeleted: false,
@@ -41,18 +48,8 @@ export const getStaffStats = async (queryObj: any) => {
       $match: {
         isDeleted: false,
         isPublished: true,
-        orderStatus: { $in: ["COMPLETED", "PARTIAL"] },
-        deliveryStatus: { $in: ["DELIVERED", "PARTIAL"] },
         seller: { $ne: null },
-        ...queryObj,
-      },
-    },
-
-    {
-      $addFields: {
-        orderValue: {
-          $subtract: ["$total", { $ifNull: ["$shippingCost", 0] }],
-        },
+        ...deliveredMatch(range, await getPartialDates(range)),
       },
     },
 
@@ -73,26 +70,9 @@ export const getStaffStats = async (queryObj: any) => {
     },
 
     {
-      $addFields: {
-        commissionAmount: {
-          $cond: [
-            { $gt: ["$seller.commissionSalary", 0] },
-            {
-              $multiply: [
-                "$orderValue",
-                { $divide: ["$seller.commissionSalary", 100] },
-              ],
-            },
-            0,
-          ],
-        },
-      },
-    },
-
-    {
       $group: {
         _id: null,
-        totalSalaryByProduct: { $sum: "$commissionAmount" },
+        totalSalaryByProduct: { $sum: sellerCommission },
       },
     },
   ]);

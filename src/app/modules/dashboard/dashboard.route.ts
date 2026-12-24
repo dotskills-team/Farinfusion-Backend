@@ -21,4 +21,10 @@ router.get(
   DashboardController.getOverview
 );
 
+router.get(
+  "/product-movement",
+  checkAuth(Role.ADMIN, Role.MANAGER),
+  DashboardController.getProductMovement,
+);
+
 export const dashboardRoutes = router;

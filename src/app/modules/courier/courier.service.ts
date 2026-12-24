@@ -10,6 +10,7 @@ import {
 } from "./courier.interface";
 import { Order } from "../order/order.model";
 import { DeliveryStatus, OrderStatus } from "../order/order.interface";
+import { statusDates } from "../order/order.metrics";
 import { Product } from "../product/product.model";
 
 const BASE_URL = "https://portal.packzy.com/api/v1";
@@ -173,6 +174,8 @@ const trackCourier = async (trackingCode: string) => {
       default:
         orderUpdate.orderStatus = OrderStatus.CONFIRMED;
     }
+
+    Object.assign(orderUpdate, statusDates(orderUpdate.orderStatus));
 
     await Order.findByIdAndUpdate(courier.order, orderUpdate);
 

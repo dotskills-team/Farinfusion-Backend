@@ -24,6 +24,13 @@ import { Coupon } from "../coupon/coupon.model";
 import { CouponServices } from "../coupon/coupon.service";
 import { JwtPayload } from "jsonwebtoken";
 import { reserveOrderProducts } from "./order.stock";
+import {
+  confirmedDate,
+  getPartialDates,
+  inRange,
+  partialDate,
+  statusDates,
+} from "./order.metrics";
 import { deductReservedStock, restoreReservedStock } from "./order.inventory";
 import { allocateWaitingStockForProduct } from "./order.waiting";
 
@@ -822,6 +829,9 @@ const updateOrderCancelStatus = async (
     }
 
     if (payload.orderStatus) {
+      if (payload.orderStatus !== previousStatus) {
+        Object.assign(existingOrder, statusDates(payload.orderStatus));
+      }
       existingOrder.orderStatus = payload.orderStatus as any;
     }
 
@@ -936,6 +946,7 @@ const updateOrderStatus = async (
 
   const updateData: any = {
     orderStatus: status,
+    ...(status !== prevStatus && statusDates(status)),
   };
 
   if (status === OrderStatus.CONFIRMED) {
@@ -947,8 +958,6 @@ const updateOrderStatus = async (
 
   if (status === OrderStatus.COMPLETED) {
     updateData.deliveryStatus = DeliveryStatus.DELIVERED;
-
-    updateData.deliveredAt = new Date();
   }
 
   const updatedOrder = await Order.findByIdAndUpdate(orderId, updateData, {
@@ -1216,7 +1225,13 @@ const updateOrder = async (orderId: string, payload: any) => {
 
   const updatedOrder = await Order.findByIdAndUpdate(
     orderId,
-    { ...safePayload, total, subtotal },
+    {
+      ...safePayload,
+      ...(payload.orderStatus !== existingOrder.orderStatus &&
+        statusDates(payload.orderStatus)),
+      total,
+      subtotal,
+    },
     {
       returnDocument: "after",
       runValidators: true,
@@ -1256,40 +1271,51 @@ const assignSeller = async (orderId: string, sellerId: string) => {
   ]);
 };
 
+/** Order date fields the order lists can be filtered by. */
+const ORDER_DATE_FIELDS: Record<string, string> = {
+  created: "createdAt",
+  updatedAt: "updatedAt",
+  courierAssigned: "courierAssignedAt",
+  pickedUp: "pickedUpAt",
+  delivered: "deliveredAt",
+  cancelled: "cancelledAt",
+  hold: "holdAt",
+  noResponse: "noResponseAt",
+};
+
+/**
+ * Date match for an order list. The range is always sent as updatedAt[...];
+ * dateType picks the date it applies to, the order date if not given.
+ */
+const orderDateMatch = async (query: Record<string, string>) => {
+  const from = query["updatedAt[gte]"];
+  const to = query["updatedAt[lte]"];
+
+  if (!from && !to) return {};
+
+  const range = {
+    ...(from && { $gte: new Date(from) }),
+    ...(to && { $lte: new Date(to) }),
+  };
+
+  // The same dates as the dashboard, which corrects late saved ones.
+  if (query.dateType === "partial") {
+    return { $expr: inRange(partialDate(await getPartialDates(range)), range) };
+  }
+
+  // The saved confirm date alone is not reliable, see confirmedDate.
+  if (query.dateType === "confirmed") {
+    return { $expr: inRange(confirmedDate, range) };
+  }
+
+  return { [ORDER_DATE_FIELDS[query.dateType] || "createdAt"]: range };
+};
+
 const getAllOrders = async (query: Record<string, string>) => {
   await publishScheduledOrders();
   const queryObj: any = {};
 
-  // DATE FILTER
-
-  const dateFieldMap: Record<string, string> = {
-    updatedAt: "updatedAt",
-    confirmed: "confirmedAt",
-    courierAssigned: "courierAssignedAt",
-    pickedUp: "pickedUpAt",
-    delivered: "deliveredAt",
-    partial: "partialDeliveredAt",
-    waitingForStock: "waitingForStock",
-    cancelled: "cancelledAt",
-    hold: "holdAt",
-    noResponse: "noResponseAt",
-  };
-
-  const dateType = query.dateType || "created";
-
-  const dateField = dateFieldMap[dateType] || "updatedAt";
-
-  if (query["updatedAt[gte]"] || query["updatedAt[lte]"]) {
-    queryObj[dateField] = {};
-
-    if (query["updatedAt[gte]"]) {
-      queryObj[dateField].$gte = new Date(query["updatedAt[gte]"]);
-    }
-
-    if (query["updatedAt[lte]"]) {
-      queryObj[dateField].$lte = new Date(query["updatedAt[lte]"]);
-    }
-  }
+  Object.assign(queryObj, await orderDateMatch(query));
 
   // STATUS
   if (query.orderStatus) {
@@ -1500,18 +1526,8 @@ const getMyOrders = async (userId: string, query: Record<string, string>) => {
   await publishScheduledOrders();
   const queryObj: any = {};
 
-  // DATE FILTER
-  if (query["updatedAt[gte]"] || query["updatedAt[lte]"]) {
-    queryObj.updatedAt = {};
-
-    if (query["updatedAt[gte]"]) {
-      queryObj.updatedAt.$gte = new Date(query["updatedAt[gte]"]);
-    }
-
-    if (query["updatedAt[lte]"]) {
-      queryObj.updatedAt.$lte = new Date(query["updatedAt[lte]"]);
-    }
-  }
+  Object.assign(queryObj, await orderDateMatch(query));
+  delete query.dateType;
 
   if (query.orderStatus) {
     queryObj.orderStatus = query.orderStatus;
@@ -1624,16 +1640,16 @@ const getMyWaitingForStockOrders = async (
     orderStatus: OrderStatus.WAITING_FOR_STOCK,
   };
 
-  // DATE FILTER
+  // DATE FILTER (sent as updatedAt, applies to the order date)
   if (query["updatedAt[gte]"] || query["updatedAt[lte]"]) {
-    queryObj.updatedAt = {};
+    queryObj.createdAt = {};
 
     if (query["updatedAt[gte]"]) {
-      queryObj.updatedAt.$gte = new Date(query["updatedAt[gte]"]);
+      queryObj.createdAt.$gte = new Date(query["updatedAt[gte]"]);
     }
 
     if (query["updatedAt[lte]"]) {
-      queryObj.updatedAt.$lte = new Date(query["updatedAt[lte]"]);
+      queryObj.createdAt.$lte = new Date(query["updatedAt[lte]"]);
     }
   }
 

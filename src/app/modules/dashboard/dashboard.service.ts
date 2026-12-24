@@ -1,14 +1,20 @@
 
 
 import { Order } from "../order/order.model";
+import { OrderStatus } from "../order/order.interface";
 import { User } from "../user/user.model";
 import { Product } from "../product/product.model";
 import { Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
 import httpStatus from "http-status-codes";
 import { Role } from "../user/user.interface";
-import { Courier } from "../courier/courier.model";
-import { CourierStatus } from "../courier/courier.interface";
+import { getBookedOrderIds } from "./dashboard.products";
+import {
+  deliveredMatch,
+  getPartialDates,
+  getSalesPerformance,
+  orderRevenue,
+} from "../order/order.metrics";
 
 const getDashboardOverview = async (
   userId: string,
@@ -37,11 +43,18 @@ const getDashboardOverview = async (
     queryObj.deliveryStatus = query.deliveryStatus;
   }
 
+  // The date range arrives as updatedAt[...], but each figure uses its own date.
+  const { updatedAt: dateRange, ...orderFilter } = queryObj;
+
+  // Order counts go by the order date, like the orders page.
   let matchCondition: any = {
     isDeleted: false,
     isPublished: true,
-    ...queryObj,
+    ...orderFilter,
+    ...(dateRange && { createdAt: dateRange }),
   };
+
+  const partialDates = await getPartialDates(dateRange);
 
   let staffPerformance = undefined;
   let myPerformance = undefined;
@@ -52,8 +65,10 @@ const getDashboardOverview = async (
     Order.aggregate([
       {
         $match: {
-          ...matchCondition,
-          orderStatus: { $in: ["COMPLETED", "PARTIAL"] },
+          isDeleted: false,
+          isPublished: true,
+          ...orderFilter,
+          ...deliveredMatch(dateRange, partialDates),
         },
       },
       { $unwind: "$products" },
@@ -110,14 +125,11 @@ const getDashboardOverview = async (
 
   // Courier cards count orders by the day a parcel was booked. updatedAt moves
   // whenever the order changes, so it cannot tell when an order was sent.
-  const { updatedAt: bookedRange, ...sentToCourierMatch } = matchCondition;
+  const { createdAt: _orderDates, ...undatedMatch } = matchCondition;
+  const sentToCourierMatch = { ...undatedMatch };
 
-  if (bookedRange) {
-    const bookedOrderIds = await Courier.distinct("order", {
-      createdAt: bookedRange,
-      trackingCode: { $nin: [null, ""] },
-      status: { $ne: CourierStatus.FAILED },
-    });
+  if (dateRange) {
+    const bookedOrderIds = await getBookedOrderIds(dateRange);
     sentToCourierMatch._id = { $in: bookedOrderIds };
   } else {
     sentToCourierMatch.courierName = { $nin: [null, ""] };
@@ -224,75 +236,11 @@ const getDashboardOverview = async (
   const staffPerformancePromise = [Role.ADMIN, Role.MANAGER].includes(
     role as Role,
   )
-    ? Order.aggregate([
-      {
-        $match: {
-          isDeleted: false,
-          isPublished: true,
-          ...queryObj,
-        },
-      },
-      {
-        $lookup: {
-          from: "users",
-          localField: "seller",
-          foreignField: "_id",
-          as: "seller",
-        },
-      },
-      {
-        $unwind: {
-          path: "$seller",
-          preserveNullAndEmptyArrays: false,
-        },
-      },
-      {
-        $group: {
-          _id: "$seller._id",
-          sellerName: { $first: "$seller.name" },
-          email: { $first: "$seller.email" },
-          phone: { $first: "$seller.phone" },
-          role: { $first: "$seller.role" },
-          profileImage: { $first: "$seller.profileImage" },
-          commissionPerOrder: { $first: "$seller.commissionSalary" },
-          totalOrders: { $sum: 1 },
-          pendingOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "PENDING"] }, 1, 0] },
-          },
-          confirmedOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "CONFIRMED"] }, 1, 0] },
-          },
-          completedOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "COMPLETED"] }, 1, 0] },
-          },
-          cancelledOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "CANCELLED"] }, 1, 0] },
-          },
-          partialOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "PARTIAL"] }, 1, 0] },
-          },
-          revenue: {
-            $sum: {
-              $cond: [
-                { $in: ["$orderStatus", ["COMPLETED", "PARTIAL"]] },
-                { $subtract: ["$total", { $ifNull: ["$shippingCost", 0] }] },
-                0,
-              ],
-            },
-          },
-          totalCommission: {
-            $sum: {
-              $cond: [
-                { $in: ["$orderStatus", ["COMPLETED", "PARTIAL"]] },
-                "$seller.commissionSalary",
-                0,
-              ],
-            },
-          },
-        },
-      },
-      { $sort: { totalOrders: -1 } },
-    ])
+    ? getSalesPerformance({
+      range: dateRange,
+      partialDates,
+      filter: orderFilter,
+    })
     : Promise.resolve(undefined);
 
   const myPerformancePromise = [
@@ -300,46 +248,12 @@ const getDashboardOverview = async (
     Role.GENERALSTAFF,
     Role.TELESALES,
   ].includes(role as Role)
-    ? Order.aggregate([
-      {
-        $match: {
-          seller: new Types.ObjectId(userId),
-          isDeleted: false,
-          isPublished: true,
-          ...queryObj,
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          totalOrders: { $sum: 1 },
-          pendingOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "PENDING"] }, 1, 0] },
-          },
-          confirmedOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "CONFIRMED"] }, 1, 0] },
-          },
-          completedOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "COMPLETED"] }, 1, 0] },
-          },
-          cancelledOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "CANCELLED"] }, 1, 0] },
-          },
-          partialOrders: {
-            $sum: { $cond: [{ $eq: ["$orderStatus", "PARTIAL"] }, 1, 0] },
-          },
-          revenue: {
-            $sum: {
-              $cond: [
-                { $in: ["$orderStatus", ["COMPLETED", "PARTIAL"]] },
-                { $subtract: ["$total", { $ifNull: ["$shippingCost", 0] }] },
-                0,
-              ],
-            },
-          },
-        },
-      },
-    ])
+    ? getSalesPerformance({
+      range: dateRange,
+      partialDates,
+      sellerId: userId,
+      filter: orderFilter,
+    })
     : Promise.resolve(undefined);
 
   // ---- Batch 2: everything that depends on the final matchCondition, plus
@@ -360,8 +274,15 @@ const getDashboardOverview = async (
     totalProducts,
     staffPerformanceResult,
     myPerformanceResult,
+    confirmedProductOrders,
   ] = await Promise.all([
-    Order.countDocuments(matchCondition),
+    // Orders waiting for stock are listed apart, here and on the orders page.
+    Order.countDocuments({
+      ...matchCondition,
+      orderStatus: orderFilter.orderStatus || {
+        $ne: OrderStatus.WAITING_FOR_STOCK,
+      },
+    }),
     Order.aggregate([
       { $match: matchCondition },
       { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
@@ -378,19 +299,12 @@ const getDashboardOverview = async (
     Order.countDocuments({ ...matchCondition, deliveryStatus: "NO_RESPONSE" }),
     Order.aggregate([
       {
-        $match: {
-          ...matchCondition,
-          orderStatus: { $in: ["COMPLETED", "PARTIAL"] },
-        },
+        $match: { ...undatedMatch, ...deliveredMatch(dateRange, partialDates) },
       },
       {
         $group: {
           _id: null,
-          total: {
-            $sum: {
-              $subtract: ["$total", { $ifNull: ["$shippingCost", 0] }],
-            },
-          },
+          total: { $sum: orderRevenue },
         },
       },
     ]),
@@ -402,10 +316,12 @@ const getDashboardOverview = async (
     Order.aggregate([
       {
         $match: {
+          isDeleted: false,
+          isPublished: true,
+          ...deliveredMatch(dateRange, partialDates),
           orderStatus: "COMPLETED",
           deliveryStatus: "DELIVERED",
-          isDeleted: false,
-          ...queryObj,
+          ...orderFilter,
         },
       },
       { $unwind: "$products" },
@@ -434,15 +350,7 @@ const getDashboardOverview = async (
       {
         $addFields: {
           availableStock: {
-            $max: [
-              {
-                $subtract: [
-                  { $ifNull: ["$product.totalAddedStock", 0] },
-                  "$totalSoldInPeriod",
-                ],
-              },
-              0,
-            ],
+            $max: [{ $ifNull: ["$product.availableStock", 0] }, 0],
           },
         },
       },
@@ -451,6 +359,7 @@ const getDashboardOverview = async (
           productId: "$product._id",
           title: "$product.title",
           price: "$product.price",
+          discountPrice: "$product.discountPrice",
           buyingPrice: "$product.buyingPrice",
           images: "$product.images",
           availableStock: 1,
@@ -486,15 +395,7 @@ const getDashboardOverview = async (
       {
         $addFields: {
           availableStock: {
-            $max: [
-              {
-                $subtract: [
-                  { $ifNull: ["$product.totalAddedStock", 0] },
-                  "$totalSoldInPeriod",
-                ],
-              },
-              0,
-            ],
+            $max: [{ $ifNull: ["$product.availableStock", 0] }, 0],
           },
         },
       },
@@ -519,6 +420,7 @@ const getDashboardOverview = async (
     totalProductsPromise,
     staffPerformancePromise,
     myPerformancePromise,
+    Order.countDocuments(confirmedMatch),
   ]);
 
   staffPerformance = staffPerformanceResult;
@@ -533,7 +435,12 @@ const getDashboardOverview = async (
       completedOrders: 0,
       cancelledOrders: 0,
       partialOrders: 0,
+      waitingOrders: 0,
       revenue: 0,
+      totalCommission: 0,
+      commissionPerOrder:
+        (await User.findById(userId).select("commissionSalary"))
+          ?.commissionSalary || 0,
     }
     : undefined;
 
@@ -543,6 +450,7 @@ const getDashboardOverview = async (
     COMPLETED: 0,
     CANCELLED: 0,
     PARTIAL: 0,
+    WAITING_FOR_STOCK: 0,
     COURIER_ASSIGNED: courierAssignedCount,
     IN_TRANSIT: inTransitCount,
     NO_RESPONSE: noResponseCount,
@@ -570,6 +478,7 @@ const getDashboardOverview = async (
     mySalary,
     topProducts,
     confirmedProducts,
+    confirmedProductOrders,
     totalCost: totalProductCost,
     totalSalary: staffSalaryForPeriod,
     netProfit,

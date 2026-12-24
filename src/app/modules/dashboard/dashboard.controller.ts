@@ -3,6 +3,7 @@ import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import httpStatus from "http-status-codes";
 import { DashboardService } from "./dashboard.service";
+import { DashboardProductService } from "./dashboard.products";
 
 const getOverview = catchAsync(async (req: Request, res: Response) => {
   const userId = req.user?.userId;
@@ -24,6 +25,20 @@ const getOverview = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const getProductMovement = catchAsync(async (req: Request, res: Response) => {
+  const result = await DashboardProductService.getProductMovement(
+    req.query as Record<string, string>,
+  );
+
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    success: true,
+    message: "Product movement retrieved successfully",
+    data: result,
+  });
+});
+
 export const DashboardController = {
   getOverview,
+  getProductMovement,
 };
